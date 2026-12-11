@@ -1,10 +1,14 @@
+import { rejects } from "assert"
 import { ObjectId } from "bson"
 import { assert } from "chai"
 import chalk from "chalk"
+import { once } from "events"
+import { AddressInfo } from "net"
 import * as path from "path"
 import { ServiceProto, TsrpcError, TsrpcErrorType } from "tsrpc-proto"
 import { ApiCall, BaseServer, HttpConnection, MsgCall, TerminalColorLogger } from "../../src"
 import { HttpClient } from "../../src/client/http/HttpClient"
+import { ServerStatus } from "../../src/server/base/BaseServer"
 import { HttpServer } from "../../src/server/http/HttpServer"
 import { PrefixLogger } from "../../src/server/models/PrefixLogger"
 import { ApiTest as ApiAbcTest } from "../api/a/b/c/ApiTest"
@@ -96,6 +100,28 @@ async function testApi(server: HttpServer<ServiceType>, client: HttpClient<Servi
 }
 
 describe("HTTP Server & Client basic", function () {
+  it("rejects startup on an occupied port and can retry", async function () {
+    let occupied = new HttpServer(getProto(), { port: 0, logger: serverLogger })
+    await occupied.start()
+    let { port } = occupied.httpServer!.address() as AddressInfo
+    let server = new HttpServer(getProto(), { port, logger: serverLogger })
+
+    try {
+      let start = server.start()
+      let listenError = once(server.httpServer!, "error")
+      await rejects(Promise.race([start, listenError]), { code: "EADDRINUSE" })
+      assert.strictEqual(server.status, ServerStatus.Closed)
+      assert.isUndefined(server.httpServer)
+
+      await occupied.stop()
+      await server.start()
+      assert.strictEqual(server.status, ServerStatus.Opened)
+    } finally {
+      await server.stop()
+      await occupied.stop()
+    }
+  })
+
   it("implement API manually", async function () {
     let server = new HttpServer(getProto(), {
       logger: serverLogger,

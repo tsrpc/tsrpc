@@ -42,7 +42,7 @@ export class HttpServer<ServiceType extends BaseServiceType = any> extends BaseS
       throw new Error("Server already started")
     }
 
-    return new Promise(rs => {
+    return new Promise((rs, rj) => {
       this._status = ServerStatus.Opening
       this.logger.log(`Starting ${this.options.https ? "HTTPS" : "HTTP"} server ...`)
       this.httpServer = (this.options.https ? https : http).createServer(
@@ -161,11 +161,22 @@ export class HttpServer<ServiceType extends BaseServiceType = any> extends BaseS
         this.httpServer.keepAliveTimeout = this.options.keepAliveTimeout
       }
 
-      this.httpServer.listen(this.options.port, () => {
+      let httpServer = this.httpServer
+      let onListening = () => {
+        httpServer.removeListener("error", onListenError)
         this._status = ServerStatus.Opened
         this.logger.log(`Server started at ${this.options.port}.`)
         rs()
-      })
+      }
+      let onListenError = (err: Error) => {
+        httpServer.removeListener("listening", onListening)
+        this.httpServer = undefined
+        this._status = ServerStatus.Closed
+        rj(err)
+      }
+
+      httpServer.once("error", onListenError)
+      httpServer.listen(this.options.port, onListening)
     })
   }
 
